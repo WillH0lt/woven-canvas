@@ -1,6 +1,6 @@
 {
   "name": "@woven-canvas/core",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Framework-agnostic editor library built on ECS",
   "repository": {
     "type": "git",
