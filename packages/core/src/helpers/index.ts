@@ -2,6 +2,7 @@
 
 // Block definition helpers (plugin-specific)
 export {
+  canBlockCrop,
   canBlockEdit,
   canBlockInteract,
   canBlockRotate,
@@ -14,6 +15,25 @@ export {
 export { computeAabb } from './computeAabb'
 // Block creation
 export { type CreateBlockInput, createBlock } from './createBlock'
+// Image crop helpers
+export {
+  applyCrop,
+  type CropByHandleOptions,
+  type CropGeometry,
+  type CropRect,
+  type CropResult,
+  canCropBlock,
+  cropByHandle,
+  getCropScale,
+  isCropping,
+  isFullCrop,
+  MIN_CROP_SIZE,
+  panCrop,
+  resetCrop,
+  scaleCrop,
+  setCropScale,
+  uncrop,
+} from './crop'
 export { detectEmbedProvider, resolveEmbedUrl, validateEmbedUrl } from './embed'
 // Frame helpers
 export { findFrameAtPoint } from './findFrameAtPoint'

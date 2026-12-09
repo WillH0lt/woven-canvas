@@ -30,14 +30,19 @@ function handleMouseLeave() {
   hideTooltip()
 }
 
-// The tooltip captures its text on mouseenter, so a button that relabels itself
-// under the cursor — a toggle whose title flips when clicked — would keep
-// showing the old text until the pointer leaves and comes back.
+// The tooltip captures its text on mouseenter, so a button whose title changes
+// under the cursor would keep showing the old text until the pointer leaves
+// and comes back: a toggle that relabels itself when clicked, or a button
+// that drops its title while its popup is open in the tooltip's place.
 watch(
   () => props.title,
   (title) => {
-    if (!isHovered.value || !title || !buttonRef.value) return
-    showTooltip(title, buttonRef.value)
+    if (!isHovered.value || !buttonRef.value) return
+    if (title) {
+      showTooltip(title, buttonRef.value)
+    } else {
+      hideTooltip()
+    }
   },
 )
 </script>

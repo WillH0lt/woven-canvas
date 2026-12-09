@@ -24,6 +24,7 @@ import {
 import { Block } from '../../components/Block'
 import { DragStart } from '../../components/DragStart'
 import { Edited } from '../../components/Edited'
+import { Image } from '../../components/Image'
 import { Opacity } from '../../components/Opacity'
 import { ScaleWithZoom } from '../../components/ScaleWithZoom'
 import { Selected } from '../../components/Selected'
@@ -33,6 +34,7 @@ import { TransformHandle } from '../../components/TransformHandle'
 import { CursorKind } from '../../cursors'
 import { defineEditorSystem } from '../../EditorSystem'
 import { getBlockDef, getBlockResizeMode } from '../../helpers/blockDefs'
+import { canCropBlock, isCropping } from '../../helpers/crop'
 import { Camera } from '../../singletons/Camera'
 import { SelectionStateSingleton } from '../../singletons/SelectionStateSingleton'
 import { ResizeMode, SelectionState, TransformHandleKind } from '../../types'
@@ -42,11 +44,32 @@ const selectedBlocksQuery = defineQuery((q) => q.with(Block, Selected))
 
 const editedBlocksQuery = defineQuery((q) => q.with(Block, Edited))
 
+const FULL_CROP: [number, number, number, number] = [0, 0, 1, 1]
+
 // Transform box z-order rank
 const TRANSFORM_BOX_RANK = 'a'
 const TRANSFORM_HANDLE_ROTATE_RANK = 'b'
 const TRANSFORM_HANDLE_EDGE_RANK = 'c'
 const TRANSFORM_HANDLE_CORNER_RANK = 'd'
+
+// Handle sizes in screen pixels (handles scale with zoom)
+const HANDLE_SIZE = 12
+const ROTATION_HANDLE_SIZE = 2 * HANDLE_SIZE
+const SIDE_HANDLE_SIZE = 1.25 * HANDLE_SIZE
+// Crop corners are drawn as brackets along both edges, so they get a larger grab area
+const CROP_HANDLE_SIZE = 28
+
+const ROTATE_CURSOR_KINDS = [CursorKind.RotateNW, CursorKind.RotateNE, CursorKind.RotateSW, CursorKind.RotateSE]
+
+/**
+ * Transform boxes already updated in the current run of the system.
+ *
+ * Several commands in one frame can ask for the same box to be updated, e.g.
+ * entering crop mode and a pointer event. Nothing the update reads changes in
+ * between, and a second pass would not find the handles the first one just
+ * created, so it would create them all over again.
+ */
+const updatedTransformBoxes = new Set<EntityId>()
 
 /**
  * Transform box update system - manages transform box and handles.
@@ -55,6 +78,8 @@ const TRANSFORM_HANDLE_CORNER_RANK = 'd'
  * other update systems in the same frame.
  */
 export const transformBoxSystem = defineEditorSystem({ phase: 'update', priority: -100 }, (ctx: Context) => {
+  updatedTransformBoxes.clear()
+
   // RemoveTransformBox must be first to avoid stale references
   on(ctx, RemoveTransformBox, (ctx, { transformBoxId }) => {
     removeTransformBox(ctx, transformBoxId)
@@ -133,6 +158,9 @@ function addTransformBox(ctx: Context, transformBoxId: EntityId, skipHandles?: b
 function updateTransformBox(ctx: Context, transformBoxId: EntityId): void {
   if (!isAlive(ctx, transformBoxId)) return
 
+  if (updatedTransformBoxes.has(transformBoxId)) return
+  updatedTransformBoxes.add(transformBoxId)
+
   const selectedBlocks = selectedBlocksQuery.current(ctx)
   if (selectedBlocks.length === 0) return
 
@@ -185,6 +213,7 @@ function updateTransformBox(ctx: Context, transformBoxId: EntityId): void {
       const block = Block.read(ctx, entityId)
       const worldPos = Block.getWorldPosition(ctx, entityId)
       const fontSize = hasComponent(ctx, entityId, Text) ? Text.read(ctx, entityId).fontSizePx : 16
+      const crop = hasComponent(ctx, entityId, Image) ? Image.read(ctx, entityId).crop : FULL_CROP
 
       if (!hasComponent(ctx, entityId, DragStart)) {
         addComponent(ctx, entityId, DragStart, {
@@ -193,6 +222,7 @@ function updateTransformBox(ctx: Context, transformBoxId: EntityId): void {
           rotateZ: block.rotateZ,
           flip: block.flip,
           fontSize,
+          crop,
         })
       } else {
         const dragStart = DragStart.write(ctx, entityId)
@@ -201,6 +231,7 @@ function updateTransformBox(ctx: Context, transformBoxId: EntityId): void {
         dragStart.rotateZ = block.rotateZ
         dragStart.flip = block.flip
         dragStart.fontSize = fontSize
+        dragStart.crop = crop
       }
     }
   }
@@ -229,33 +260,41 @@ interface TransformHandleDef {
 }
 
 /**
+ * The transform box's rect before rotation is applied around its center.
+ */
+interface BoxBounds {
+  left: number
+  top: number
+  width: number
+  height: number
+  rotateZ: number
+}
+
+/**
  * Add or update transform handles around the transform box.
  */
 function addOrUpdateTransformHandles(ctx: Context, transformBoxId: EntityId): void {
   const boxBlock = Block.read(ctx, transformBoxId)
   const { position, size, rotateZ } = boxBlock
-  const left = position[0]
-  const top = position[1]
-  const width = size[0]
-  const height = size[1]
-  const center: Vec2 = [left + width / 2, top + height / 2]
-
-  const handleSize = 12
-  const rotationHandleSize = 2 * handleSize
-  const sideHandleSize = 1.25 * handleSize
+  const bounds: BoxBounds = { left: position[0], top: position[1], width: size[0], height: size[1], rotateZ }
+  const { left, top, width, height } = bounds
 
   const handles: TransformHandleDef[] = []
-
-  const rotateCursorKinds = [CursorKind.RotateNW, CursorKind.RotateNE, CursorKind.RotateSW, CursorKind.RotateSE]
 
   // Get selected blocks and determine capabilities
   const selectedBlocks = selectedBlocksQuery.current(ctx)
 
-  // Check if this is a single tape block — use rotateScale handles instead
   if (selectedBlocks.length === 1) {
+    // Crop mode replaces the resize handles with crop handles
+    if (isCropping(ctx) && canCropBlock(ctx, selectedBlocks[0])) {
+      syncTransformHandles(ctx, transformBoxId, bounds, getCropHandleDefs(ctx, bounds, selectedBlocks[0]))
+      return
+    }
+
+    // A single tape block uses rotateScale handles instead
     const singleBlock = Block.read(ctx, selectedBlocks[0])
     if (singleBlock.tag === 'tape') {
-      addTapeHandles(ctx, transformBoxId, left, top, width, height, rotateZ, center, handleSize)
+      syncTransformHandles(ctx, transformBoxId, bounds, getTapeHandleDefs(bounds))
       return
     }
   }
@@ -331,10 +370,10 @@ function addOrUpdateTransformHandles(ctx: Context, transformBoxId: EntityId): vo
           kind: handleKind,
           vectorX: xi * 2 - 1,
           vectorY: yi * 2 - 1,
-          left: left + width * xi - handleSize / 2,
-          top: top + height * yi - handleSize / 2,
-          width: handleSize,
-          height: handleSize,
+          left: left + width * xi - HANDLE_SIZE / 2,
+          top: top + height * yi - HANDLE_SIZE / 2,
+          width: HANDLE_SIZE,
+          height: HANDLE_SIZE,
           rotateZ,
           rank: TRANSFORM_HANDLE_CORNER_RANK,
           cursorKind: xi + yi === 1 ? CursorKind.NESW : CursorKind.NWSE,
@@ -344,22 +383,7 @@ function addOrUpdateTransformHandles(ctx: Context, transformBoxId: EntityId): vo
       }
 
       if (canRotate) {
-        // Corner rotation handles
-        handles.push({
-          tag: 'transform-rotate',
-          kind: TransformHandleKind.Rotate,
-          vectorX: xi * 2 - 1,
-          vectorY: yi * 2 - 1,
-          left: left + xi * width - (1 - xi) * rotationHandleSize,
-          top: top + yi * height - (1 - yi) * rotationHandleSize,
-          width: rotationHandleSize,
-          height: rotationHandleSize,
-          rotateZ,
-          rank: TRANSFORM_HANDLE_ROTATE_RANK,
-          cursorKind: rotateCursorKinds[xi + yi * 2],
-          scaleMultiplier: [1, 1],
-          anchor: [1 - xi, 1 - yi],
-        })
+        handles.push(getRotateHandleDef(bounds, xi, yi))
       }
     }
   }
@@ -367,44 +391,175 @@ function addOrUpdateTransformHandles(ctx: Context, transformBoxId: EntityId): vo
   // Top & bottom edge handles
   if (canScale) {
     for (let yi = 0; yi < 2; yi++) {
-      handles.push({
-        tag: 'transform-edge',
-        kind: handleKind,
-        vectorX: 0,
-        vectorY: yi * 2 - 1,
-        left,
-        top: top + height * yi - sideHandleSize / 2,
-        width,
-        height: sideHandleSize,
-        rotateZ,
-        rank: TRANSFORM_HANDLE_EDGE_RANK,
-        cursorKind: CursorKind.NS,
-        scaleMultiplier: [0, 1],
-        anchor: [0.5, 0.5],
-      })
+      handles.push(getEdgeHandleDef(bounds, 'transform-edge', handleKind, 0, yi * 2 - 1))
     }
   }
 
   // Left & right edge handles
   if (canScale || resizeMode === ResizeMode.Text) {
+    const kind = resizeMode === ResizeMode.Text ? TransformHandleKind.Stretch : handleKind
     for (let xi = 0; xi < 2; xi++) {
-      handles.push({
-        tag: 'transform-edge',
-        kind: resizeMode === ResizeMode.Text ? TransformHandleKind.Stretch : handleKind,
-        vectorX: xi * 2 - 1,
-        vectorY: 0,
-        left: left + width * xi - sideHandleSize / 2,
-        top,
-        width: sideHandleSize,
-        height,
-        rotateZ,
-        rank: TRANSFORM_HANDLE_EDGE_RANK,
-        cursorKind: CursorKind.EW,
-        scaleMultiplier: [1, 0],
-        anchor: [0.5, 0.5],
-      })
+      handles.push(getEdgeHandleDef(bounds, 'transform-edge', kind, xi * 2 - 1, 0))
     }
   }
+
+  syncTransformHandles(ctx, transformBoxId, bounds, handles)
+}
+
+/**
+ * Rotation handle for one corner of the box, sitting just outside it.
+ * @param xi - 0 for the left corners, 1 for the right
+ * @param yi - 0 for the top corners, 1 for the bottom
+ */
+function getRotateHandleDef(bounds: BoxBounds, xi: number, yi: number): TransformHandleDef {
+  const { left, top, width, height, rotateZ } = bounds
+
+  return {
+    tag: 'transform-rotate',
+    kind: TransformHandleKind.Rotate,
+    vectorX: xi * 2 - 1,
+    vectorY: yi * 2 - 1,
+    left: left + xi * width - (1 - xi) * ROTATION_HANDLE_SIZE,
+    top: top + yi * height - (1 - yi) * ROTATION_HANDLE_SIZE,
+    width: ROTATION_HANDLE_SIZE,
+    height: ROTATION_HANDLE_SIZE,
+    rotateZ,
+    rank: TRANSFORM_HANDLE_ROTATE_RANK,
+    cursorKind: ROTATE_CURSOR_KINDS[xi + yi * 2],
+    scaleMultiplier: [1, 1],
+    anchor: [1 - xi, 1 - yi],
+  }
+}
+
+/**
+ * Handle running the full length of one edge of the box.
+ * Exactly one of `vectorX` / `vectorY` is non-zero and names the edge.
+ */
+function getEdgeHandleDef(
+  bounds: BoxBounds,
+  tag: string,
+  kind: TransformHandleKind,
+  vectorX: number,
+  vectorY: number,
+): TransformHandleDef {
+  const { left, top, width, height, rotateZ } = bounds
+
+  if (vectorX === 0) {
+    // Top or bottom edge
+    return {
+      tag,
+      kind,
+      vectorX,
+      vectorY,
+      left,
+      top: top + (height * (vectorY + 1)) / 2 - SIDE_HANDLE_SIZE / 2,
+      width,
+      height: SIDE_HANDLE_SIZE,
+      rotateZ,
+      rank: TRANSFORM_HANDLE_EDGE_RANK,
+      cursorKind: CursorKind.NS,
+      scaleMultiplier: [0, 1],
+      anchor: [0.5, 0.5],
+    }
+  }
+
+  // Left or right edge
+  return {
+    tag,
+    kind,
+    vectorX,
+    vectorY,
+    left: left + (width * (vectorX + 1)) / 2 - SIDE_HANDLE_SIZE / 2,
+    top,
+    width: SIDE_HANDLE_SIZE,
+    height,
+    rotateZ,
+    rank: TRANSFORM_HANDLE_EDGE_RANK,
+    cursorKind: CursorKind.EW,
+    scaleMultiplier: [1, 0],
+    anchor: [0.5, 0.5],
+  }
+}
+
+/**
+ * Crop handles: a bracket on each corner and a bar on each edge. Rotation
+ * handles stay available so the image can still be rotated while cropping.
+ */
+function getCropHandleDefs(ctx: Context, bounds: BoxBounds, blockId: EntityId): TransformHandleDef[] {
+  const { left, top, width, height, rotateZ } = bounds
+  const handles: TransformHandleDef[] = []
+
+  const canRotate = getBlockDef(ctx, Block.read(ctx, blockId).tag).canRotate
+
+  for (let xi = 0; xi < 2; xi++) {
+    for (let yi = 0; yi < 2; yi++) {
+      handles.push({
+        tag: 'crop-handle',
+        kind: TransformHandleKind.Crop,
+        vectorX: xi * 2 - 1,
+        vectorY: yi * 2 - 1,
+        left: left + width * xi - CROP_HANDLE_SIZE / 2,
+        top: top + height * yi - CROP_HANDLE_SIZE / 2,
+        width: CROP_HANDLE_SIZE,
+        height: CROP_HANDLE_SIZE,
+        rotateZ,
+        rank: TRANSFORM_HANDLE_CORNER_RANK,
+        cursorKind: xi + yi === 1 ? CursorKind.NESW : CursorKind.NWSE,
+        scaleMultiplier: [1, 1],
+        anchor: [0.5, 0.5],
+      })
+
+      if (canRotate) {
+        handles.push(getRotateHandleDef(bounds, xi, yi))
+      }
+    }
+  }
+
+  for (const side of [-1, 1]) {
+    handles.push(getEdgeHandleDef(bounds, 'crop-edge', TransformHandleKind.Crop, 0, side))
+    handles.push(getEdgeHandleDef(bounds, 'crop-edge', TransformHandleKind.Crop, side, 0))
+  }
+
+  return handles
+}
+
+/**
+ * RotateScale handles at each end of a tape block. These let the user
+ * rotate and scale the tape at once by dragging either endpoint.
+ */
+function getTapeHandleDefs(bounds: BoxBounds): TransformHandleDef[] {
+  const { left, top, width, height, rotateZ } = bounds
+
+  // Left endpoint (vectorX=-1) and right endpoint (vectorX=1)
+  return [-1, 1].map((vectorX) => ({
+    tag: 'transform-handle',
+    kind: TransformHandleKind.RotateScale,
+    vectorX,
+    vectorY: 0,
+    left: left + (width * (vectorX + 1)) / 2 - HANDLE_SIZE / 2,
+    top: top + height / 2 - HANDLE_SIZE / 2,
+    width: HANDLE_SIZE,
+    height: HANDLE_SIZE,
+    rotateZ,
+    rank: TRANSFORM_HANDLE_CORNER_RANK,
+    cursorKind: CursorKind.Drag,
+    scaleMultiplier: [1, 1],
+    anchor: [0.5, 0.5],
+  }))
+}
+
+/**
+ * Make the transform box's handle entities match `handles`: existing handles
+ * are reused by kind and vector, missing ones created, leftovers removed.
+ */
+function syncTransformHandles(
+  ctx: Context,
+  transformBoxId: EntityId,
+  bounds: BoxBounds,
+  handles: TransformHandleDef[],
+): void {
+  const { rotateZ } = bounds
+  const center: Vec2 = [bounds.left + bounds.width / 2, bounds.top + bounds.height / 2]
 
   // Get existing handles and build a map for reuse
   const existingHandles = getBackrefs(ctx, transformBoxId, TransformHandle, 'transformBox')
@@ -440,125 +595,6 @@ function addOrUpdateTransformHandles(ctx: Context, transformBoxId: EntityId): vo
     }
 
     // Set handle parameters from definition
-    const block = Block.write(ctx, handleId)
-    block.tag = def.tag
-    block.position = [finalLeft, finalTop]
-    block.size = [def.width, def.height]
-    block.rotateZ = def.rotateZ
-    block.rank = def.rank
-
-    const handle = TransformHandle.write(ctx, handleId)
-    handle.transformBox = transformBoxId
-    handle.kind = def.kind
-    handle.vectorX = def.vectorX
-    handle.vectorY = def.vectorY
-    handle.cursorKind = def.cursorKind
-
-    const dragStart = DragStart.write(ctx, handleId)
-    dragStart.position = [finalLeft, finalTop]
-    dragStart.size = [def.width, def.height]
-    dragStart.rotateZ = def.rotateZ
-
-    const swz = ScaleWithZoom.write(ctx, handleId)
-    swz.startPosition = [finalLeft, finalTop]
-    swz.startSize = [def.width, def.height]
-    Vec2.copy(swz.scaleMultiplier, def.scaleMultiplier)
-    Vec2.copy(swz.anchor, def.anchor)
-
-    usedHandleIds.add(handleId)
-  }
-
-  // Remove unused handles
-  for (const handleId of existingHandles) {
-    if (!usedHandleIds.has(handleId)) {
-      removeEntity(ctx, handleId)
-    }
-  }
-}
-
-/**
- * Add rotateScale handles at each end of a tape block.
- * These handles allow the user to simultaneously rotate and scale the tape
- * by dragging either endpoint.
- */
-function addTapeHandles(
-  ctx: Context,
-  transformBoxId: EntityId,
-  left: number,
-  top: number,
-  width: number,
-  height: number,
-  rotateZ: number,
-  center: Vec2,
-  handleSize: number,
-): void {
-  const handles: TransformHandleDef[] = []
-
-  // Left endpoint handle (vectorX=-1, vectorY=0)
-  handles.push({
-    tag: 'transform-handle',
-    kind: TransformHandleKind.RotateScale,
-    vectorX: -1,
-    vectorY: 0,
-    left: left - handleSize / 2,
-    top: top + height / 2 - handleSize / 2,
-    width: handleSize,
-    height: handleSize,
-    rotateZ,
-    rank: TRANSFORM_HANDLE_CORNER_RANK,
-    cursorKind: CursorKind.Drag,
-    scaleMultiplier: [1, 1],
-    anchor: [0.5, 0.5],
-  })
-
-  // Right endpoint handle (vectorX=1, vectorY=0)
-  handles.push({
-    tag: 'transform-handle',
-    kind: TransformHandleKind.RotateScale,
-    vectorX: 1,
-    vectorY: 0,
-    left: left + width - handleSize / 2,
-    top: top + height / 2 - handleSize / 2,
-    width: handleSize,
-    height: handleSize,
-    rotateZ,
-    rank: TRANSFORM_HANDLE_CORNER_RANK,
-    cursorKind: CursorKind.Drag,
-    scaleMultiplier: [1, 1],
-    anchor: [0.5, 0.5],
-  })
-
-  // Get existing handles and build a map for reuse
-  const existingHandles = getBackrefs(ctx, transformBoxId, TransformHandle, 'transformBox')
-  const handleMap = new Map<string, EntityId>()
-  for (const handleId of existingHandles) {
-    if (!isAlive(ctx, handleId)) continue
-    const handle = TransformHandle.read(ctx, handleId)
-    const key = `${handle.kind}-${handle.vectorX}-${handle.vectorY}`
-    handleMap.set(key, handleId)
-  }
-
-  const usedHandleIds = new Set<EntityId>()
-
-  for (const def of handles) {
-    const key = `${def.kind}-${def.vectorX}-${def.vectorY}`
-    let handleId = handleMap.get(key)
-
-    // Calculate rotated position
-    const handleCenter: Vec2 = [def.left + def.width / 2, def.top + def.height / 2]
-    const rotatedCenter = Vec2.clone(handleCenter)
-    Vec2.rotateAround(rotatedCenter, center, rotateZ)
-    const finalLeft = rotatedCenter[0] - def.width / 2
-    const finalTop = rotatedCenter[1] - def.height / 2
-
-    if (!handleId) {
-      handleId = createEntity(ctx)
-      addComponent(ctx, handleId, Block)
-      addComponent(ctx, handleId, TransformHandle)
-      addComponent(ctx, handleId, DragStart)
-      addComponent(ctx, handleId, ScaleWithZoom)
-    }
-
     const block = Block.write(ctx, handleId)
     block.tag = def.tag
     block.position = [finalLeft, finalTop]

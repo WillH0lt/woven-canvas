@@ -1,11 +1,29 @@
-import { Aabb, addComponent, Block, createEntity, Editor, Intersect, removeComponent } from '@woven-canvas/core'
+import {
+  Aabb,
+  addComponent,
+  Block,
+  type Context,
+  createEntity,
+  Editor,
+  Image,
+  Intersect,
+  removeComponent,
+} from '@woven-canvas/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { AddTransformBox, HideTransformBox, RemoveTransformBox, ShowTransformBox } from '../../../src/commands'
+import {
+  AddTransformBox,
+  EndCrop,
+  HideTransformBox,
+  RemoveTransformBox,
+  ShowTransformBox,
+  StartCrop,
+  ToggleCrop,
+} from '../../../src/commands'
 import { Selected, TransformBox } from '../../../src/components'
-import { selectBlock } from '../../../src/helpers'
+import { deselectBlock, selectBlock } from '../../../src/helpers'
 import { TransformBoxStateSingleton } from '../../../src/singletons'
 import { TransformBoxState } from '../../../src/types'
-import { createBlock, createPointerSimulator, simulateMouseMove } from '../../testUtils'
+import { createBlock, createPointerSimulator, simulateKeyDown, simulateKeyUp, simulateMouseMove } from '../../testUtils'
 
 // Pointer simulator for consistent pointer events
 const pointer = createPointerSimulator()
@@ -388,6 +406,287 @@ describe('CaptureTransformBox', () => {
 
       await editor.tick()
       expect(state).toBe(TransformBoxState.Idle)
+    })
+  })
+
+  describe('crop mode', () => {
+    function createImage(ctx: Context, selected = true): number {
+      const entityId = createBlock(ctx, { tag: 'image', selected })
+      addComponent(ctx, entityId, Image, {})
+      return entityId
+    }
+
+    async function readState(): Promise<string | undefined> {
+      let state: string | undefined
+      editor.nextTick((ctx) => {
+        state = TransformBoxStateSingleton.read(ctx).state
+      })
+      await editor.tick()
+      return state
+    }
+
+    /** Put a transform box under the pointer, so clicks land on it. */
+    async function placeTransformBoxUnderPointer(): Promise<void> {
+      editor.nextTick((ctx) => {
+        const transformBoxId = createEntity(ctx)
+        addComponent(ctx, transformBoxId, TransformBox, {})
+        addComponent(ctx, transformBoxId, Block, {
+          position: [95, 95],
+          size: [110, 110],
+          rank: 'z',
+        })
+        addComponent(ctx, transformBoxId, Aabb, {})
+        Intersect.setAll(ctx, [transformBoxId])
+      })
+      await editor.tick()
+    }
+
+    async function click(): Promise<void> {
+      simulateMouseMove(150, 150)
+      pointer.pointerDown(domElement, 150, 150)
+      await editor.tick()
+      pointer.pointerUp(150, 150)
+      await editor.tick()
+    }
+
+    it('should enter crop mode on StartCrop when an image is selected', async () => {
+      editor.nextTick((ctx) => {
+        createImage(ctx)
+      })
+      await editor.tick()
+      expect(await readState()).toBe(TransformBoxState.Idle)
+
+      editor.nextTick((ctx) => {
+        StartCrop.spawn(ctx)
+      })
+      await editor.tick()
+
+      expect(await readState()).toBe(TransformBoxState.Cropping)
+    })
+
+    it('should ignore StartCrop when the selection cannot be cropped', async () => {
+      editor.nextTick((ctx) => {
+        createBlock(ctx, { tag: 'text', selected: true })
+      })
+      await editor.tick()
+
+      editor.nextTick((ctx) => {
+        StartCrop.spawn(ctx)
+      })
+      await editor.tick()
+
+      expect(await readState()).toBe(TransformBoxState.Idle)
+    })
+
+    it('should ignore StartCrop when more than one image is selected', async () => {
+      editor.nextTick((ctx) => {
+        createImage(ctx)
+        createImage(ctx)
+      })
+      await editor.tick()
+
+      editor.nextTick((ctx) => {
+        StartCrop.spawn(ctx)
+      })
+      await editor.tick()
+
+      expect(await readState()).toBe(TransformBoxState.Idle)
+    })
+
+    it('should toggle crop mode on ToggleCrop', async () => {
+      editor.nextTick((ctx) => {
+        createImage(ctx)
+      })
+      await editor.tick()
+
+      editor.nextTick((ctx) => {
+        ToggleCrop.spawn(ctx)
+      })
+      await editor.tick()
+      expect(await readState()).toBe(TransformBoxState.Cropping)
+
+      editor.nextTick((ctx) => {
+        ToggleCrop.spawn(ctx)
+      })
+      await editor.tick()
+      expect(await readState()).toBe(TransformBoxState.Idle)
+    })
+
+    it('should leave crop mode on EndCrop', async () => {
+      editor.nextTick((ctx) => {
+        createImage(ctx)
+      })
+      await editor.tick()
+
+      // Outside crop mode there is nothing to end
+      editor.nextTick((ctx) => {
+        EndCrop.spawn(ctx)
+      })
+      await editor.tick()
+      expect(await readState()).toBe(TransformBoxState.Idle)
+
+      editor.nextTick((ctx) => {
+        StartCrop.spawn(ctx)
+      })
+      await editor.tick()
+      expect(await readState()).toBe(TransformBoxState.Cropping)
+
+      editor.nextTick((ctx) => {
+        EndCrop.spawn(ctx)
+      })
+      await editor.tick()
+      expect(await readState()).toBe(TransformBoxState.Idle)
+    })
+
+    it('should leave crop mode with Enter or Escape, and never enter it from the keyboard', async () => {
+      async function press(code: string): Promise<void> {
+        simulateKeyDown(domElement, code)
+        await editor.tick()
+        simulateKeyUp(domElement, code)
+        await editor.tick()
+      }
+
+      async function startCrop(): Promise<void> {
+        editor.nextTick((ctx) => {
+          StartCrop.spawn(ctx)
+        })
+        await editor.tick()
+      }
+
+      editor.nextTick((ctx) => {
+        createImage(ctx)
+      })
+      await editor.tick()
+
+      // Neither key starts a crop, and the selection is left alone
+      await press('Enter')
+      expect(await readState()).toBe(TransformBoxState.Idle)
+      await press('Escape')
+      expect(await readState()).toBe(TransformBoxState.Idle)
+
+      await startCrop()
+      expect(await readState()).toBe(TransformBoxState.Cropping)
+      await press('Enter')
+      expect(await readState()).toBe(TransformBoxState.Idle)
+
+      await startCrop()
+      expect(await readState()).toBe(TransformBoxState.Cropping)
+      await press('Escape')
+      expect(await readState()).toBe(TransformBoxState.Idle)
+    })
+
+    it('should leave crop mode when the selection is cleared', async () => {
+      let entityId: number | undefined
+
+      editor.nextTick((ctx) => {
+        entityId = createImage(ctx)
+      })
+      await editor.tick()
+
+      editor.nextTick((ctx) => {
+        StartCrop.spawn(ctx)
+      })
+      await editor.tick()
+      expect(await readState()).toBe(TransformBoxState.Cropping)
+
+      editor.nextTick((ctx) => {
+        deselectBlock(ctx, entityId!)
+      })
+      await editor.tick()
+
+      expect(await readState()).toBe(TransformBoxState.None)
+    })
+
+    it('should keep cropping when another image is selected instead', async () => {
+      let firstId: number | undefined
+      let secondId: number | undefined
+
+      editor.nextTick((ctx) => {
+        firstId = createImage(ctx)
+        secondId = createImage(ctx, false)
+      })
+      await editor.tick()
+
+      editor.nextTick((ctx) => {
+        StartCrop.spawn(ctx)
+      })
+      await editor.tick()
+
+      editor.nextTick((ctx) => {
+        deselectBlock(ctx, firstId!)
+        selectBlock(ctx, secondId!)
+      })
+      await editor.tick()
+
+      expect(await readState()).toBe(TransformBoxState.Cropping)
+    })
+
+    it('should fall back to Idle when a block that cannot be cropped is selected instead', async () => {
+      let imageId: number | undefined
+      let textId: number | undefined
+
+      editor.nextTick((ctx) => {
+        imageId = createImage(ctx)
+        textId = createBlock(ctx, { tag: 'text', selected: false })
+      })
+      await editor.tick()
+
+      editor.nextTick((ctx) => {
+        StartCrop.spawn(ctx)
+      })
+      await editor.tick()
+
+      editor.nextTick((ctx) => {
+        deselectBlock(ctx, imageId!)
+        selectBlock(ctx, textId!)
+      })
+      await editor.tick()
+
+      expect(await readState()).toBe(TransformBoxState.Idle)
+    })
+
+    it('should not enter crop mode when an image is double-clicked', async () => {
+      editor.nextTick((ctx) => {
+        createImage(ctx)
+      })
+      await editor.tick()
+      await placeTransformBoxUnderPointer()
+
+      await click()
+      await click()
+
+      expect(await readState()).toBe(TransformBoxState.Idle)
+    })
+
+    it('should keep the transform box visible while pointing in crop mode', async () => {
+      let hidden = false
+
+      editor.nextTick((ctx) => {
+        createImage(ctx)
+      })
+      await editor.tick()
+      await placeTransformBoxUnderPointer()
+
+      editor.nextTick((ctx) => {
+        StartCrop.spawn(ctx)
+      })
+      await editor.tick()
+
+      simulateMouseMove(150, 150)
+      pointer.pointerDown(domElement, 150, 150)
+      await editor.tick()
+
+      editor.nextTick((ctx) => {
+        hidden = HideTransformBox.didSpawnLastFrame(ctx)
+      })
+      await editor.tick()
+      expect(hidden).toBe(false)
+
+      pointer.pointerUp(150, 150)
+      await editor.tick()
+
+      // Clicking the image again is not a way out of crop mode
+      expect(await readState()).toBe(TransformBoxState.Cropping)
     })
   })
 })

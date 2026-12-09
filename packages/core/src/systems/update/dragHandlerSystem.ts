@@ -4,12 +4,14 @@ import { on } from '../../command'
 import { DragBlock } from '../../commands'
 import { Block } from '../../components/Block'
 import { DragStart } from '../../components/DragStart'
+import { Image } from '../../components/Image'
 import { Selected } from '../../components/Selected'
 import { Text } from '../../components/Text'
 import { TransformBox } from '../../components/TransformBox'
 import { TransformHandle } from '../../components/TransformHandle'
 import { defineEditorSystem } from '../../EditorSystem'
 import { canBlockSnap, getBlockResizeMode } from '../../helpers/blockDefs'
+import { applyCrop, type CropGeometry, canCropBlock, cropByHandle, isCropping, panCrop } from '../../helpers/crop'
 import { Grid } from '../../singletons/Grid'
 import { Keyboard } from '../../singletons/Keyboard'
 import { ResizeMode, TransformHandleKind } from '../../types'
@@ -51,13 +53,19 @@ function isSelectionSnappable(ctx: Context): boolean {
  * - When transform box moves: move all selected blocks by the same delta
  * - When scale handle moves: scale all selected blocks proportionally
  * - When rotate handle moves: rotate all selected blocks around the center
+ * - In crop mode: crop handles crop the selected image, and moving the
+ *   transform box slides the image underneath its crop
  */
 export const dragHandlerSystem = defineEditorSystem({ phase: 'update' }, (ctx: Context) => {
   // Listen for DragBlock commands and handle transform box/handle drags
   on(ctx, DragBlock, (ctx, { entityId, position }) => {
     // Check if dragging transform box
     if (hasComponent(ctx, entityId, TransformBox)) {
-      onTransformBoxDrag(ctx, entityId, position)
+      if (isCropping(ctx)) {
+        onCropPan(ctx, entityId, position)
+      } else {
+        onTransformBoxDrag(ctx, entityId, position)
+      }
       return
     }
 
@@ -113,6 +121,8 @@ function onTransformHandleDrag(ctx: Context, handleId: EntityId, position: Vec2)
     onScaleHandleDrag(ctx, handleId, position, false)
   } else if (handle.kind === TransformHandleKind.RotateScale) {
     onRotateScaleHandleDrag(ctx, handleId, position)
+  } else if (handle.kind === TransformHandleKind.Crop) {
+    onCropHandleDrag(ctx, handleId, position)
   }
 }
 
@@ -507,4 +517,72 @@ function onRotateScaleHandleDrag(ctx: Context, handleId: EntityId, position: Vec
     }
     Block.setWorldPosition(ctx, blockId, blockWorldPos)
   }
+}
+
+/**
+ * The block being cropped and its state when the drag began, or null if the
+ * selection isn't a single croppable block.
+ */
+function getCropDragStart(ctx: Context): { blockId: EntityId; start: CropGeometry } | null {
+  const selectedBlocks = selectedBlocksQuery.current(ctx)
+  if (selectedBlocks.length !== 1) return null
+
+  const blockId = selectedBlocks[0]
+  if (!canCropBlock(ctx, blockId) || !hasComponent(ctx, blockId, DragStart)) return null
+
+  const dragStart = DragStart.read(ctx, blockId)
+
+  return {
+    blockId,
+    start: {
+      position: [dragStart.position[0], dragStart.position[1]],
+      size: [dragStart.size[0], dragStart.size[1]],
+      rotateZ: dragStart.rotateZ,
+      flip: [dragStart.flip[0], dragStart.flip[1]],
+      crop: [dragStart.crop[0], dragStart.crop[1], dragStart.crop[2], dragStart.crop[3]],
+    },
+  }
+}
+
+/**
+ * Handle crop handle drag - crop the selected image.
+ *
+ * The image stays fixed while the dragged sides of the block follow the
+ * handle. Unlike scaling, the handle isn't snapped to the grid: a crop is
+ * bounded by the image, which rarely lines up with it. Shift keeps the
+ * crop's aspect ratio.
+ *
+ * @param position - The new position being set on the handle
+ */
+function onCropHandleDrag(ctx: Context, handleId: EntityId, position: Vec2): void {
+  const drag = getCropDragStart(ctx)
+  if (drag === null) return
+
+  const handle = TransformHandle.read(ctx, handleId)
+  const handleBlock = Block.read(ctx, handleId)
+
+  // Calculate handle center from the new position
+  const handleCenter: Vec2 = [position[0] + handleBlock.size[0] / 2, position[1] + handleBlock.size[1] / 2]
+
+  const result = cropByHandle(drag.start, [handle.vectorX, handle.vectorY], handleCenter, {
+    lockAspectRatio: Keyboard.read(ctx).shiftDown,
+  })
+
+  applyCrop(ctx, drag.blockId, result)
+}
+
+/**
+ * Handle transform box drag in crop mode - slide the image underneath the
+ * block, which stays where it is.
+ *
+ * @param position - The new position being set on the transform box
+ */
+function onCropPan(ctx: Context, boxId: EntityId, position: Vec2): void {
+  const drag = getCropDragStart(ctx)
+  if (drag === null) return
+
+  const boxStart = DragStart.read(ctx, boxId)
+  const delta: Vec2 = [position[0] - boxStart.position[0], position[1] - boxStart.position[1]]
+
+  Image.write(ctx, drag.blockId).crop = panCrop(drag.start, delta)
 }

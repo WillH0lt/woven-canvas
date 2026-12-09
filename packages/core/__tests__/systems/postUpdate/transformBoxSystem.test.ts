@@ -1,4 +1,5 @@
 import {
+  addComponent,
   Block,
   type Context,
   defineQuery,
@@ -6,15 +7,18 @@ import {
   Editor,
   type EditorPlugin,
   hasComponent,
+  Image,
   Opacity,
   ResizeMode,
 } from '@woven-canvas/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  EndCrop,
   EndTransformBoxEdit,
   HideTransformBox,
   RemoveTransformBox,
   ShowTransformBox,
+  StartCrop,
   StartTransformBoxEdit,
   UpdateTransformBox,
 } from '../../../src/commands'
@@ -628,6 +632,139 @@ describe('PostUpdateTransformBox', () => {
 
       await editor.tick()
       expect(dragStartPosition).toEqual([123, 456])
+    })
+  })
+
+  describe('crop mode', () => {
+    interface HandleInfo {
+      tag: string
+      kind: string
+      vector: [number, number]
+    }
+
+    function readHandles(ctx: Context): HandleInfo[] {
+      return [...transformHandleQuery.current(ctx)].map((handleId) => {
+        const handle = TransformHandle.read(ctx, handleId)
+        return {
+          tag: Block.read(ctx, handleId).tag,
+          kind: handle.kind,
+          vector: [handle.vectorX, handle.vectorY],
+        }
+      })
+    }
+
+    async function collectHandles(): Promise<HandleInfo[]> {
+      let handles: HandleInfo[] = []
+      editor.nextTick((ctx) => {
+        handles = readHandles(ctx)
+      })
+      await editor.tick()
+      return handles
+    }
+
+    async function startCropping(crop?: [number, number, number, number]): Promise<number> {
+      let entityId: number | undefined
+
+      editor.nextTick((ctx) => {
+        entityId = createBlock(ctx, { tag: 'image', position: [100, 100], size: [200, 100], selected: true })
+        addComponent(ctx, entityId, Image, crop ? { crop } : {})
+      })
+      await editor.tick()
+
+      editor.nextTick((ctx) => {
+        StartCrop.spawn(ctx)
+      })
+      await editor.tick()
+      await editor.tick()
+
+      return entityId!
+    }
+
+    it('should replace the scale handles with crop handles', async () => {
+      await startCropping()
+
+      const handles = await collectHandles()
+
+      const corners = handles.filter((h) => h.tag === 'crop-handle')
+      const edges = handles.filter((h) => h.tag === 'crop-edge')
+
+      expect(corners.map((h) => h.vector).sort()).toEqual([
+        [-1, -1],
+        [-1, 1],
+        [1, -1],
+        [1, 1],
+      ])
+      expect(edges.map((h) => h.vector).sort()).toEqual([
+        [-1, 0],
+        [0, -1],
+        [0, 1],
+        [1, 0],
+      ])
+      for (const handle of [...corners, ...edges]) {
+        expect(handle.kind).toBe(TransformHandleKind.Crop)
+      }
+
+      // Nothing left that would scale or stretch the image
+      expect(handles.some((h) => h.kind === TransformHandleKind.Scale)).toBe(false)
+      expect(handles.some((h) => h.kind === TransformHandleKind.Stretch)).toBe(false)
+    })
+
+    it('should keep the rotate handles while cropping', async () => {
+      await startCropping()
+
+      const handles = await collectHandles()
+
+      expect(handles.filter((h) => h.kind === TransformHandleKind.Rotate)).toHaveLength(4)
+    })
+
+    it('should not duplicate handles when the box is updated twice in the frame crop mode starts', async () => {
+      editor.nextTick((ctx) => {
+        const entityId = createBlock(ctx, { tag: 'image', position: [100, 100], size: [200, 100], selected: true })
+        addComponent(ctx, entityId, Image, {})
+      })
+      await editor.tick()
+
+      // Entering crop mode updates the box; a pointer event in the same frame asks for another update
+      editor.nextTick((ctx) => {
+        StartCrop.spawn(ctx)
+        UpdateTransformBox.spawn(ctx, { transformBoxId: TransformBoxStateSingleton.read(ctx).transformBoxId! })
+      })
+      await editor.tick()
+      await editor.tick()
+
+      const handles = await collectHandles()
+
+      expect(handles.filter((h) => h.tag === 'crop-handle')).toHaveLength(4)
+      expect(handles.filter((h) => h.tag === 'crop-edge')).toHaveLength(4)
+      expect(handles.filter((h) => h.kind === TransformHandleKind.Rotate)).toHaveLength(4)
+      expect(handles).toHaveLength(12)
+    })
+
+    it('should restore the regular handles when crop mode ends', async () => {
+      await startCropping()
+
+      editor.nextTick((ctx) => {
+        EndCrop.spawn(ctx)
+      })
+      await editor.tick()
+      await editor.tick()
+
+      const handles = await collectHandles()
+
+      expect(handles.some((h) => h.kind === TransformHandleKind.Crop)).toBe(false)
+      expect(handles.filter((h) => h.kind === TransformHandleKind.Scale).length).toBeGreaterThan(0)
+    })
+
+    it('should remember the crop the drag starts from', async () => {
+      const entityId = await startCropping([0.25, 0, 0.75, 1])
+      let crop: number[] | undefined
+
+      editor.nextTick((ctx) => {
+        crop = [...DragStart.read(ctx, entityId).crop]
+      })
+      await editor.tick()
+
+      expect(crop).toEqual([0.25, 0, 0.75, 1])
     })
   })
 })

@@ -56,3 +56,20 @@ export const StartTransformBoxEdit = defineCommand<{
  * Exit edit mode for the transform box.
  */
 export const EndTransformBoxEdit = defineCommand<void>('end-transform-box-edit')
+
+/**
+ * Enter crop mode for the selected block. Does nothing unless exactly one
+ * croppable block is selected.
+ */
+export const StartCrop = defineCommand<void>('start-crop')
+
+/**
+ * Leave crop mode, keeping the block selected.
+ */
+export const EndCrop = defineCommand<void>('end-crop')
+
+/**
+ * Enter crop mode for the selected block, or leave it if already cropping.
+ * This is what a crop button runs.
+ */
+export const ToggleCrop = defineCommand<void>('toggle-crop')

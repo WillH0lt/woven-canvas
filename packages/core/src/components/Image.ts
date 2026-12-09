@@ -16,5 +16,14 @@ export const Image = defineCanvasComponent(
     height: field.uint16().default(0),
     /** Alt text for accessibility */
     alt: field.string().max(256).default(''),
+    /**
+     * Visible region of the image as `[left, top, right, bottom]`, each a
+     * fraction (0-1) of the full image. `[0, 0, 1, 1]` shows the whole image.
+     *
+     * The block's size is the size of this region, so the full image spans
+     * `size / (right - left)` by `size / (bottom - top)`. The rect is in the
+     * image's own pixels, before `Block.flip` mirrors it.
+     */
+    crop: field.tuple(field.float64(), 4).default([0, 0, 1, 1]),
   },
 )

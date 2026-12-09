@@ -60,6 +60,7 @@ import PenStroke from './blocks/PenStroke.vue'
 import ArcArrow from './blocks/ArcArrow.vue'
 import ElbowArrow from './blocks/ElbowArrow.vue'
 import ArrowHandle from './blocks/ArrowHandle.vue'
+import CropHandle from './blocks/CropHandle.vue'
 import ArrowTerminal from './blocks/ArrowTerminal.vue'
 import EmbedBlock from './blocks/EmbedBlock.vue'
 import ImageBlock from './blocks/ImageBlock.vue'
@@ -88,6 +89,8 @@ const blockComponents = {
   'transform-box':   TransformBox,
   'transform-handle': TransformHandle,
   'arrow-handle':    ArrowHandle,
+  'crop-handle':     CropHandle,
+  'crop-edge':       CropHandle,
   'arrow-terminal':  ArrowTerminal,
   'sticky-note':     StickyNote,
   'eraser':          Eraser,

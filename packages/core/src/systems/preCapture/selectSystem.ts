@@ -27,6 +27,7 @@ import { defineEditorSystem } from '../../EditorSystem'
 import type { PointerInput } from '../../events'
 import { getPointerInput } from '../../events'
 import { canBlockInteract, canBlockSnap } from '../../helpers/blockDefs'
+import { isCropping } from '../../helpers/crop'
 import { isHeldByRemote } from '../../helpers/held'
 import { Controls } from '../../singletons/Controls'
 import { Grid } from '../../singletons/Grid'
@@ -211,6 +212,10 @@ const selectionMachine = setup({
         const draggingSynced =
           hasComponent(ctx, context.draggedEntity, Synced) || hasComponent(ctx, context.draggedEntity, TransformBox)
 
+        // In crop mode, dragging the transform box slides the image under its
+        // crop instead of moving blocks, so it neither snaps nor clones.
+        const panningCrop = isCropping(ctx) && hasComponent(ctx, context.draggedEntity, TransformBox)
+
         // Shift constrains movement to axis
         if (event.shiftDown && draggingSynced) {
           const dx = Math.abs(event.worldPosition[0] - context.dragStart[0])
@@ -224,7 +229,7 @@ const selectionMachine = setup({
 
         // Apply grid snapping for synced blocks, unless the dragged content
         // opts out (e.g. pen/pencil strokes).
-        if (draggingSynced && isDragSnappable(ctx, context.draggedEntity)) {
+        if (draggingSynced && !panningCrop && isDragSnappable(ctx, context.draggedEntity)) {
           left = Grid.snapX(ctx, left)
           top = Grid.snapY(ctx, top)
         }
@@ -237,7 +242,7 @@ const selectionMachine = setup({
 
         // Alt+drag to clone
         let isCloning = context.isCloning
-        if (event.altDown && draggingSynced && !context.isCloning) {
+        if (event.altDown && draggingSynced && !panningCrop && !context.isCloning) {
           // Use the new position being set this frame (left, top), not the stale
           // block.position from the previous frame. This ensures the clone is
           // placed at the original start position, not offset by one frame of drag.

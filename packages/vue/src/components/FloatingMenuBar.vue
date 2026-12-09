@@ -4,6 +4,7 @@ import { computed, useSlots, inject, onUnmounted } from "vue";
 import AspectLockButton from "./buttons/AspectLockButton.vue";
 import BlockOperationsButton from "./buttons/BlockOperationsButton.vue";
 import ColorButton from "./buttons/ColorButton.vue";
+import CropButton from "./buttons/CropButton.vue";
 import PenStrokeThicknessButton from "./buttons/PenStrokeThicknessButton.vue";
 import ArrowThicknessButton from "./buttons/ArrowThicknessButton.vue";
 import ArrowHeadButton from "./buttons/ArrowHeadButton.vue";
@@ -104,7 +105,13 @@ onUnmounted(() => {
     <!-- Image buttons -->
     <template v-if="commonComponents.has('image')">
       <slot name="button:image" :entityIds="selectedIds">
-        <AspectLockButton :entityIds="selectedIds" />
+        <!-- Tape carries an Image too, but it resizes by its endpoints, so it
+             has no aspect ratio to lock. -->
+        <AspectLockButton
+          v-if="!commonComponents.has('tape')"
+          :entityIds="selectedIds"
+        />
+        <CropButton :entityIds="selectedIds" />
       </slot>
     </template>
 

@@ -110,6 +110,7 @@ blockDefs: [
     resizeMode: ResizeMode.Free, // Free transform resizing
     canRotate: true, // Allow rotation
     canScale: true, // Allow scaling
+    canCrop: false, // Allow cropping (needs the Image component)
     snappable: true, // Snap to grid when dragged/rotated
     stratum: "content", // 'background', 'content', or 'overlay'
     components: [HslColor, Potion], // Additional components for this block type
@@ -127,6 +128,7 @@ blockDefs: [
 | `resizeMode`     | `ResizeMode` | `ResizeMode.Scale`  | `Scale` (maintain aspect), `Free` (stretch)               |
 | `canRotate`      | `boolean`    | `true`              | Allow rotation                                            |
 | `canScale`       | `boolean`    | `true`              | Allow scaling                                             |
+| `canCrop`        | `boolean`    | `false`             | Allow cropping; the block needs the `Image` component     |
 | `snappable`      | `boolean`    | `true`              | Allow snapping                                            |
 | `stratum`        | `string`     | `'content'`         | Render layer                                              |
 | `components`     | `array`      | `[]`                | Components added to new blocks                            |

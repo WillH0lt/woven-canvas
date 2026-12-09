@@ -85,9 +85,25 @@ An image block with asset loading support.
 {
   tag: 'image',
   components: [Image, Asset],
-  resizeMode: ResizeMode.Scale
+  resizeMode: ResizeMode.Scale,
+  canCrop: true
 }
 ```
+
+#### Cropping
+
+Images can be cropped in place. Select an image and use the crop button in the floating menu to enter crop mode. While cropping:
+
+- The rest of the image shows dimmed around the crop.
+- Dragging a corner or edge handle crops the image. The image stays where it is and the handles stop at its edges. Hold `Shift` to keep the crop's aspect ratio.
+- Dragging inside the crop slides the image underneath it.
+- The rotation handles keep working.
+- A popup above the crop button has a slider that scales the image inside the crop, and **Done**.
+- `Enter`, `Escape`, **Done**, the crop button, or selecting something else leaves crop mode.
+
+The crop is stored on the `Image` component as `crop: [left, top, right, bottom]`, each a fraction (0-1) of the full image, so `[0, 0, 1, 1]` is the whole image. The block's `size` is the size of the visible region.
+
+Any block type that carries the `Image` component can opt in by setting `canCrop: true` in its block definition.
 
 ### Shape
 
@@ -124,6 +140,8 @@ A container that groups blocks. Blocks dragged into a frame become children.
 | `Delete` | Remove selected blocks |
 | `]` | Bring selected forward (z-order) |
 | `[` | Send selected backward (z-order) |
+| `Enter` | Finish cropping |
+| `Escape` | Finish cropping |
 
 ## Commands
 
@@ -171,6 +189,27 @@ editor.command(BringForwardSelected)
 editor.command(SendBackwardSelected)
 ```
 
+### Crop Commands
+
+These act on the selection, and only when it is a single block that can be cropped:
+
+```typescript
+import { StartCrop, EndCrop, ToggleCrop } from '@woven-canvas/core'
+
+// Enter crop mode for the selected image
+editor.command(StartCrop)
+
+// Leave crop mode, keeping the crop
+editor.command(EndCrop)
+
+// Enter crop mode, or leave it if already cropping
+editor.command(ToggleCrop)
+```
+
+No shortcut or gesture enters crop mode by default; the crop button runs `ToggleCrop`. To add one, bind `StartCrop` or `ToggleCrop` in your own plugin's `keybinds`.
+
+To change a crop without going through crop mode, use the helpers behind it: `cropByHandle`, `panCrop` and `uncrop` compute a new position, size and crop for a block, `applyCrop` writes the result, and `resetCrop` restores the full image. `getCropScale` reads how far the image is magnified inside its crop, and `setCropScale` changes that without moving or resizing the block (`scaleCrop` is the same on a bare crop).
+
 ## Components
 
 ### Spatial Components
@@ -189,7 +228,7 @@ editor.command(SendBackwardSelected)
 | `Text` | Text content and styling |
 | `Color` | Color values (hue, saturation, lightness) |
 | `Shape` | Shape type and stroke configuration |
-| `Image` | Image dimensions and source |
+| `Image` | Image dimensions, alt text and crop |
 | `Asset` | Asset upload state and URL |
 | `VerticalAlign` | Vertical text alignment |
 | `Opacity` | Entity opacity |
@@ -409,6 +448,7 @@ The Vue package provides toolbar and floating menu components for core block typ
 | `ShapeTool` | Toolbar button to create shapes |
 | `ColorButton` | Color picker for block color |
 | `AspectLockButton` | Floating menu toggle for image aspect ratio |
+| `CropButton` | Floating menu toggle for cropping an image, with a popup for scale and done |
 | `ShapeKindButton` | Floating menu dropdown for shape type |
 | `ShapeFillColorButton` | Floating menu dropdown for shape fill |
 | `ShapeStrokeColorButton` | Floating menu dropdown for shape stroke |

@@ -61,6 +61,17 @@ export function canBlockScale(ctx: Context, tag: string): boolean {
 }
 
 /**
+ * Check if a block definition allows cropping.
+ *
+ * @param ctx - The ECS context
+ * @param tag - The block tag to check
+ * @returns True if the block can be cropped
+ */
+export function canBlockCrop(ctx: Context, tag: string): boolean {
+  return getBlockDef(ctx, tag).canCrop
+}
+
+/**
  * Check if a block definition allows interaction (hover, select, drag, etc.).
  *
  * @param ctx - The ECS context

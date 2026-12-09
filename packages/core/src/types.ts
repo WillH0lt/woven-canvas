@@ -542,6 +542,8 @@ export const BlockDef = z.object({
     .default(ResizeMode.Scale),
   canRotate: z.boolean().default(true),
   canScale: z.boolean().default(true),
+  /** Whether the block can be cropped. Requires the `Image` component. */
+  canCrop: z.boolean().default(false),
   snappable: z.boolean().default(true),
   interactable: z.boolean().default(true),
   showOperations: z.boolean().default(true),
@@ -580,18 +582,20 @@ export const TransformBoxState = {
   None: 'none',
   Idle: 'idle',
   Editing: 'editing',
+  Cropping: 'cropping',
 } as const
 
 export type TransformBoxState = (typeof TransformBoxState)[keyof typeof TransformBoxState]
 
 /**
- * Kind of transform handle (corner, edge, rotation).
+ * Kind of transform handle (corner, edge, rotation, crop).
  */
 export const TransformHandleKind = {
   Scale: 'scale',
   Stretch: 'stretch',
   Rotate: 'rotate',
   RotateScale: 'rotateScale',
+  Crop: 'crop',
 } as const
 
 export type TransformHandleKind = (typeof TransformHandleKind)[keyof typeof TransformHandleKind]

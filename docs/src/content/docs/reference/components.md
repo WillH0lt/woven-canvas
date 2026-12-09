@@ -87,6 +87,7 @@ import {
 | `FloatingMenuBar` | Default floating menu bar layout |
 | `MenuButton`      | Button styled for floating menu  |
 | `MenuDropdown`    | Dropdown panel for menu options  |
+| `MenuPopup`       | Popup bar beside a menu button   |
 | `MenuTooltip`     | Tooltip for menu buttons         |
 
 ### Menu Button Components
@@ -101,6 +102,7 @@ import {
 | `ArrowThicknessButton`   | Arrow line thickness      |
 | `ArrowHeadButton`        | Arrow head style selector |
 | `AspectLockButton`       | Image aspect ratio lock   |
+| `CropButton`             | Image crop toggle         |
 
 ### Text Formatting Buttons
 

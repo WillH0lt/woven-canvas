@@ -1,11 +1,15 @@
 import { type Context, createEntity, defineQuery, type EntityId, hasComponent, removeComponent } from '@woven-ecs/core'
 import { and, assign, not, raise, setup } from 'xstate'
+import { on } from '../../command'
 import {
   AddTransformBox,
+  EndCrop,
   HideTransformBox,
   RemoveTransformBox,
   ShowTransformBox,
+  StartCrop,
   StartTransformBoxEdit,
+  ToggleCrop,
   UpdateTransformBox,
 } from '../../commands'
 import { Block } from '../../components/Block'
@@ -18,6 +22,7 @@ import { defineEditorSystem } from '../../EditorSystem'
 import type { PointerInput } from '../../events'
 import { getPointerInput } from '../../events'
 import { canBlockEdit, getBlockResizeMode } from '../../helpers/blockDefs'
+import { canCropBlock } from '../../helpers/crop'
 import { Controls } from '../../singletons/Controls'
 import { TransformBoxStateSingleton } from '../../singletons/TransformBoxStateSingleton'
 import { ResizeMode, TransformBoxState } from '../../types'
@@ -32,9 +37,17 @@ interface SelectionChangedEvent {
 }
 
 /**
+ * Crop mode request, raised from the StartCrop / EndCrop / ToggleCrop commands.
+ */
+interface CropEvent {
+  type: 'startCrop' | 'endCrop' | 'toggleCrop'
+  ctx: Context
+}
+
+/**
  * Union of events the transform box machine handles.
  */
-type TransformBoxEvent = SelectionChangedEvent | PointerInput
+type TransformBoxEvent = SelectionChangedEvent | CropEvent | PointerInput
 
 /**
  * Transform box state machine context - derived from TransformBoxStateSingleton schema.
@@ -54,6 +67,7 @@ const selectedBlocksQuery = defineQuery((q) => q.with(Block).tracking(Selected))
  * - None: No selection, no transform box
  * - Idle: Selection exists, transform box is visible
  * - Editing: Editing mode (e.g., text editing in a selected block)
+ * - Cropping: Crop mode - the handles crop the selected image instead of resizing it
  */
 const transformBoxMachine = setup({
   types: {
@@ -63,6 +77,9 @@ const transformBoxMachine = setup({
   guards: {
     isSelectionEditable: ({ event }) => {
       return checkSelectionEditable(event.ctx)
+    },
+    isSelectionCroppable: ({ event }) => {
+      return checkSelectionCroppable(event.ctx)
     },
     isOverTransformBox: ({ event }) => {
       if (!('intersects' in event)) return false
@@ -198,6 +215,14 @@ const transformBoxMachine = setup({
           guard: and(['isOverTransformBox', 'isSelectionEditable']),
           target: TransformBoxState.Editing,
         },
+        startCrop: {
+          guard: 'isSelectionCroppable',
+          target: TransformBoxState.Cropping,
+        },
+        toggleCrop: {
+          guard: 'isSelectionCroppable',
+          target: TransformBoxState.Cropping,
+        },
       },
     },
     [TransformBoxState.Editing]: {
@@ -210,6 +235,39 @@ const transformBoxMachine = setup({
         selectionChanged: {
           target: TransformBoxState.None,
           actions: raise(({ event }) => event),
+        },
+      },
+    },
+    [TransformBoxState.Cropping]: {
+      // The box stays visible while cropping, so it's refreshed on every
+      // pointer event to keep the crop handles on the block as it changes.
+      entry: ['updateTransformBox'],
+      on: {
+        selectionChanged: [
+          {
+            // Still a single croppable block (possibly a different one): keep cropping
+            guard: 'isSelectionCroppable',
+            actions: 'updateTransformBox',
+          },
+          {
+            target: TransformBoxState.None,
+            actions: raise(({ event }) => event),
+          },
+        ],
+        pointerMove: {
+          actions: 'updateTransformBox',
+        },
+        pointerUp: {
+          actions: 'updateTransformBox',
+        },
+        cancel: {
+          actions: 'updateTransformBox',
+        },
+        endCrop: {
+          target: TransformBoxState.Idle,
+        },
+        toggleCrop: {
+          target: TransformBoxState.Idle,
         },
       },
     },
@@ -230,14 +288,29 @@ function checkSelectionEditable(ctx: Context): boolean {
 }
 
 /**
+ * Check if the current selection can be cropped.
+ */
+function checkSelectionCroppable(ctx: Context): boolean {
+  const selected = selectedBlocksQuery.current(ctx)
+  if (selected.length !== 1) return false
+
+  return canCropBlock(ctx, selected[0])
+}
+
+/**
  * Transform box capture system - manages transform box lifecycle.
  *
  * Handles:
  * - Creating/updating transform box when selection changes
  * - Showing/hiding transform box during pointer interactions
  * - Transitioning to edit mode on click
+ * - Entering crop mode on command, and leaving it again
+ *
+ * Runs just after the default capture systems (priority: -1). Systems that
+ * share a priority don't see each other's new entities, and the crop commands
+ * handled here can be spawned by the keybind system earlier in this phase.
  */
-export const transformBoxSystem = defineEditorSystem({ phase: 'capture' }, (ctx) => {
+export const transformBoxSystem = defineEditorSystem({ phase: 'capture', priority: -1 }, (ctx) => {
   const events: TransformBoxEvent[] = []
 
   // Check for selection changes
@@ -255,6 +328,11 @@ export const transformBoxSystem = defineEditorSystem({ phase: 'capture' }, (ctx)
     }
     events.push(selectionEvent)
   }
+
+  // Crop mode requests from keybinds and UI
+  on(ctx, StartCrop, (ctx) => events.push({ type: 'startCrop', ctx }))
+  on(ctx, EndCrop, (ctx) => events.push({ type: 'endCrop', ctx }))
+  on(ctx, ToggleCrop, (ctx) => events.push({ type: 'toggleCrop', ctx }))
 
   // Get pointer events with intersection data for select tool
   const buttons = Controls.getButtons(ctx, 'select')

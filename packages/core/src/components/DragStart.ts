@@ -20,5 +20,7 @@ export const DragStart = defineCanvasComponent(
     flip: field.tuple(field.boolean(), 2).default([false, false]),
     /** Initial font size */
     fontSize: field.float64().default(16),
+    /** Initial image crop as [left, top, right, bottom] */
+    crop: field.tuple(field.float64(), 4).default([0, 0, 1, 1]),
   },
 )

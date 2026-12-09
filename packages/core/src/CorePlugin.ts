@@ -5,7 +5,7 @@ import {
   CanvasSingletonDef,
 } from '@woven-ecs/canvas-store'
 import { getResources } from '@woven-ecs/core'
-import { BringForwardSelected, RemoveSelected, SelectAll, SendBackwardSelected } from './commands'
+import { BringForwardSelected, EndCrop, RemoveSelected, SelectAll, SendBackwardSelected } from './commands'
 import * as components from './components'
 import {
   Asset,
@@ -98,6 +98,7 @@ export function createCorePlugin(options: CorePluginOptionsInput = {}): EditorPl
         tag: 'image',
         components: [Image, Asset],
         resizeMode: ResizeMode.Scale,
+        canCrop: true,
       },
       {
         tag: 'shape',
@@ -161,6 +162,20 @@ export function createCorePlugin(options: CorePluginOptionsInput = {}): EditorPl
         canScale: false,
         components: [TransformHandle],
       },
+      {
+        tag: 'crop-handle',
+        stratum: 'overlay',
+        canRotate: false,
+        canScale: false,
+        components: [TransformHandle],
+      },
+      {
+        tag: 'crop-edge',
+        stratum: 'overlay',
+        canRotate: false,
+        canScale: false,
+        components: [TransformHandle],
+      },
     ],
 
     systems: [
@@ -178,8 +193,8 @@ export function createCorePlugin(options: CorePluginOptionsInput = {}): EditorPl
       keybindSystem,
       hoverCursorSystem,
       scrollEdgesSystem,
-      captureTransformBoxSystem,
-      captureFrameContainmentSystem,
+      captureTransformBoxSystem, // priority: -1
+      captureFrameContainmentSystem, // priority: -10
 
       // Update phase
       updateFrameContainmentSystem,
@@ -218,6 +233,15 @@ export function createCorePlugin(options: CorePluginOptionsInput = {}): EditorPl
       {
         command: SendBackwardSelected.name,
         key: Key.BracketLeft,
+      },
+      // Crop mode is entered from the UI; these only finish it
+      {
+        command: EndCrop.name,
+        key: Key.Enter,
+      },
+      {
+        command: EndCrop.name,
+        key: Key.Escape,
       },
     ],
 

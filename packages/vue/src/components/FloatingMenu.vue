@@ -59,7 +59,15 @@ const showOperations = computed(() => {
 });
 
 // Provide context for child components
-provide(FLOATING_MENU_KEY, { selectedIds, commonComponents, showOperations });
+// Popups opened from menu buttons render into the menu's own element
+const popupContainer = ref<HTMLElement | null>(null);
+
+provide(FLOATING_MENU_KEY, {
+  selectedIds,
+  commonComponents,
+  showOperations,
+  popupContainer,
+});
 
 // Pre-allocated array for calculations
 const _aabb: Aabb = [0, 0, 0, 0];
@@ -253,7 +261,7 @@ watch(shouldShow, (val) => {
       class="wov-floating-menu"
       :style="floatingStyles"
     >
-      <div class="wov-floating-menu-inner">
+      <div ref="popupContainer" class="wov-floating-menu-inner">
         <slot>
           <FloatingMenuBar />
         </slot>
@@ -270,6 +278,8 @@ watch(shouldShow, (val) => {
 }
 
 .wov-floating-menu-inner {
+  /* Popups are positioned against this element */
+  position: relative;
   transition: transform 0.15s ease-out;
 }
 

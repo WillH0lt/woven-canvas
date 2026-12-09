@@ -1,9 +1,13 @@
-import { addComponent, Block, createEntity, Editor } from '@woven-canvas/core'
+import { addComponent, Block, type Context, createEntity, defineQuery, Editor, Image } from '@woven-canvas/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DragBlock } from '../../../src/commands'
+import { DragBlock, StartCrop } from '../../../src/commands'
 import { DragStart, TransformBox, TransformHandle } from '../../../src/components'
 import { TransformHandleKind } from '../../../src/types'
 import { createBlock } from '../../testUtils'
+
+// Define queries at module level
+const cropHandleQuery = defineQuery((q) => q.with(Block, TransformHandle))
+const transformBoxQuery = defineQuery((q) => q.with(Block, TransformBox))
 
 describe('UpdateDragHandler', () => {
   let editor: Editor
@@ -1233,6 +1237,180 @@ describe('UpdateDragHandler', () => {
       expect(blockSize1![1]).toBeGreaterThan(50)
       expect(blockSize2![0]).toBeGreaterThan(40)
       expect(blockSize2![1]).toBeGreaterThan(50)
+    })
+  })
+
+  describe('crop mode', () => {
+    /** Select an image and enter crop mode through the regular pipeline. */
+    async function startCropping(options: {
+      position: [number, number]
+      size: [number, number]
+      crop?: [number, number, number, number]
+      rotateZ?: number
+    }): Promise<number> {
+      let entityId: number | undefined
+
+      editor.nextTick((ctx) => {
+        entityId = createBlock(ctx, {
+          tag: 'image',
+          position: options.position,
+          size: options.size,
+          rotateZ: options.rotateZ,
+          selected: true,
+        })
+        addComponent(ctx, entityId, Image, options.crop ? { crop: options.crop } : {})
+      })
+      await editor.tick()
+
+      editor.nextTick((ctx) => {
+        StartCrop.spawn(ctx)
+      })
+      await editor.tick()
+      await editor.tick()
+
+      return entityId!
+    }
+
+    function findCropHandle(ctx: Context, vectorX: number, vectorY: number): number {
+      for (const handleId of cropHandleQuery.current(ctx)) {
+        const handle = TransformHandle.read(ctx, handleId)
+        if (handle.kind === TransformHandleKind.Crop && handle.vectorX === vectorX && handle.vectorY === vectorY) {
+          return handleId
+        }
+      }
+      throw new Error(`No crop handle at [${vectorX}, ${vectorY}]`)
+    }
+
+    /** Drag a crop handle so that its center lands on `point`. */
+    async function dragCropHandle(vectorX: number, vectorY: number, point: [number, number]): Promise<void> {
+      editor.nextTick((ctx) => {
+        const handleId = findCropHandle(ctx, vectorX, vectorY)
+        const { size } = Block.read(ctx, handleId)
+        DragBlock.spawn(ctx, {
+          entityId: handleId,
+          position: [point[0] - size[0] / 2, point[1] - size[1] / 2],
+        })
+      })
+      await editor.tick()
+    }
+
+    async function readImage(entityId: number): Promise<{ position: number[]; size: number[]; crop: number[] }> {
+      let result: { position: number[]; size: number[]; crop: number[] } | undefined
+      editor.nextTick((ctx) => {
+        const block = Block.read(ctx, entityId)
+        result = {
+          position: [...block.position],
+          size: [...block.size],
+          crop: [...Image.read(ctx, entityId).crop],
+        }
+      })
+      await editor.tick()
+      return result!
+    }
+
+    function expectCloseTo(actual: number[], expected: number[]): void {
+      expect(actual).toHaveLength(expected.length)
+      for (let i = 0; i < expected.length; i++) {
+        expect(actual[i]).toBeCloseTo(expected[i], 6)
+      }
+    }
+
+    it('should crop the image when an edge handle is dragged', async () => {
+      const entityId = await startCropping({ position: [100, 100], size: [200, 100] })
+
+      await dragCropHandle(1, 0, [250, 150])
+
+      const image = await readImage(entityId)
+      expectCloseTo(image.position, [100, 100])
+      expectCloseTo(image.size, [150, 100])
+      expectCloseTo(image.crop, [0, 0, 0.75, 1])
+    })
+
+    it('should move the block when the top-left handle is dragged', async () => {
+      const entityId = await startCropping({ position: [100, 100], size: [200, 100] })
+
+      await dragCropHandle(-1, -1, [150, 125])
+
+      const image = await readImage(entityId)
+      expectCloseTo(image.position, [150, 125])
+      expectCloseTo(image.size, [150, 75])
+      expectCloseTo(image.crop, [0.25, 0.25, 1, 1])
+    })
+
+    it('should crop from where the drag started, however far the handle travels', async () => {
+      const entityId = await startCropping({ position: [100, 100], size: [200, 100] })
+
+      // Out past the image, then back in: the crop depends on the latest point only
+      await dragCropHandle(1, 0, [150, 150])
+      await dragCropHandle(1, 0, [900, 150])
+      await dragCropHandle(1, 0, [250, 150])
+
+      const image = await readImage(entityId)
+      expectCloseTo(image.size, [150, 100])
+      expectCloseTo(image.crop, [0, 0, 0.75, 1])
+    })
+
+    it('should crop a rotated image along its own axes', async () => {
+      // A quarter turn around [200, 150]: the right edge faces down, at y = 250
+      const entityId = await startCropping({ position: [100, 100], size: [200, 100], rotateZ: Math.PI / 2 })
+
+      await dragCropHandle(1, 0, [200, 200])
+
+      const image = await readImage(entityId)
+      expectCloseTo(image.position, [125, 75])
+      expectCloseTo(image.size, [150, 100])
+      expectCloseTo(image.crop, [0, 0, 0.75, 1])
+    })
+
+    it('should slide the image under the crop when the transform box is dragged', async () => {
+      // A 100x50 window onto the middle of a 200x100 image
+      const entityId = await startCropping({
+        position: [150, 125],
+        size: [100, 50],
+        crop: [0.25, 0.25, 0.75, 0.75],
+      })
+
+      editor.nextTick((ctx) => {
+        const boxId = transformBoxQuery.current(ctx)[0]
+        const { position } = Block.read(ctx, boxId)
+        DragBlock.spawn(ctx, {
+          entityId: boxId,
+          position: [position[0] + 20, position[1]],
+        })
+      })
+      await editor.tick()
+
+      const image = await readImage(entityId)
+
+      // The block stays put while the image moves right underneath it
+      expectCloseTo(image.position, [150, 125])
+      expectCloseTo(image.size, [100, 50])
+      expectCloseTo(image.crop, [0.15, 0.25, 0.65, 0.75])
+    })
+
+    it('should move the block as usual when the transform box is dragged outside crop mode', async () => {
+      let entityId: number | undefined
+
+      editor.nextTick((ctx) => {
+        entityId = createBlock(ctx, { tag: 'image', position: [150, 125], size: [100, 50], selected: true })
+        addComponent(ctx, entityId, Image, { crop: [0.25, 0.25, 0.75, 0.75] })
+      })
+      await editor.tick()
+      await editor.tick()
+
+      editor.nextTick((ctx) => {
+        const boxId = transformBoxQuery.current(ctx)[0]
+        const { position } = Block.read(ctx, boxId)
+        DragBlock.spawn(ctx, {
+          entityId: boxId,
+          position: [position[0] + 20, position[1]],
+        })
+      })
+      await editor.tick()
+
+      const image = await readImage(entityId!)
+      expectCloseTo(image.position, [170, 125])
+      expectCloseTo(image.crop, [0.25, 0.25, 0.75, 0.75])
     })
   })
 })
