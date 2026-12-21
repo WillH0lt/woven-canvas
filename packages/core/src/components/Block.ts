@@ -244,10 +244,9 @@ class BlockDef extends CanvasComponentDef<typeof BlockSchema> {
   }
 
   /**
-   * Get the UV-to-world transformation matrix for a block.
+   * Get the UV-to-world transformation matrix for a block, including flips.
    * More efficient than multiple uvToWorld() calls since sin/cos is computed once.
    * Use with Mat2.transformPoint() to transform UV coordinates to world.
-   * Note: This matrix does NOT account for flip - use uvToWorld() for flipped blocks.
    *
    * @param ctx - ECS context
    * @param entityId - Entity ID
@@ -257,18 +256,19 @@ class BlockDef extends CanvasComponentDef<typeof BlockSchema> {
     const { size, rotateZ, flip } = this.read(ctx, entityId)
     const worldPos = this.getWorldPosition(ctx, entityId, _worldPos)
     Rect.getUvToWorldMatrix(worldPos, size, rotateZ, out)
-    // Apply flip by negating scale and adjusting translation
+    // Replacing u or v with 1 - u or 1 - v shifts the origin by that
+    // axis's column and reverses the column, including its rotation.
     if (flip[0]) {
-      out[0] = -out[0] // Negate scaleX
-      out[2] = -out[2] // Negate shearX
-      out[4] += size[0] * Math.cos(rotateZ) // Adjust tx
-      out[5] += size[0] * Math.sin(rotateZ) // Adjust ty
+      out[4] += out[0]
+      out[5] += out[1]
+      out[0] = -out[0]
+      out[1] = -out[1]
     }
     if (flip[1]) {
-      out[1] = -out[1] // Negate shearY
-      out[3] = -out[3] // Negate scaleY
-      out[4] -= size[1] * Math.sin(rotateZ) // Adjust tx
-      out[5] += size[1] * Math.cos(rotateZ) // Adjust ty
+      out[4] += out[2]
+      out[5] += out[3]
+      out[2] = -out[2]
+      out[3] = -out[3]
     }
   }
 }

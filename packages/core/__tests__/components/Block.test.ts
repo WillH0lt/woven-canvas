@@ -1,4 +1,4 @@
-import type { Vec2 } from '@woven-canvas/math'
+import { Mat2, type Vec2 } from '@woven-canvas/math'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { addComponent, Block, createEntity, Editor, type EditorPlugin } from '../../src'
 
@@ -23,6 +23,43 @@ describe('Block', () => {
     if (editor) {
       await editor.dispose()
     }
+  })
+
+  describe('getUvToWorldMatrix', () => {
+    it.each([
+      [false, false],
+      [true, false],
+      [false, true],
+      [true, true],
+    ])('matches uvToWorld for a rotated block with flipX=%s and flipY=%s', async (flipX, flipY) => {
+      editor.nextTick((ctx) => {
+        const eid = createEntity(ctx)
+        addComponent(ctx, eid, Block, {
+          position: [40, -30],
+          size: [200, 100],
+          rotateZ: Math.PI / 4,
+          flip: [flipX, flipY],
+        })
+
+        const matrix = Mat2.identity()
+        Block.getUvToWorldMatrix(ctx, eid, matrix)
+        const samples: Vec2[] = [
+          [0, 0],
+          [1, 0],
+          [0, 1],
+          [1, 1],
+          [0.25, 0.6],
+        ]
+        for (const uv of samples) {
+          const expected = Block.uvToWorld(ctx, eid, uv)
+          const point: Vec2 = [...uv]
+          Mat2.transformPoint(matrix, point)
+          expect(point[0]).toBeCloseTo(expected[0], 5)
+          expect(point[1]).toBeCloseTo(expected[1], 5)
+        }
+      })
+      await editor.tick()
+    })
   })
 
   describe('getCenter', () => {
