@@ -1,5 +1,12 @@
 # @woven-canvas/core
 
+## 2.1.1
+
+### Patch Changes
+
+- 4c5c05e: Require `@woven-ecs/canvas-store` ^3.0.1 so initial snapshots run component and singleton migrations even when local persistence is disabled.
+- 4c5c05e: Fix `Block.getUvToWorldMatrix()` for rotated blocks flipped horizontally or vertically so transformed points match `Block.uvToWorld()`.
+
 ## 2.1.0
 
 ### Minor Changes

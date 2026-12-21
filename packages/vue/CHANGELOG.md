@@ -1,5 +1,14 @@
 # @woven-canvas/vue
 
+## 2.1.1
+
+### Patch Changes
+
+- 4c5c05e: Require `@woven-ecs/canvas-store` ^3.0.1 so initial snapshots run component and singleton migrations even when local persistence is disabled.
+- Updated dependencies [4c5c05e]
+- Updated dependencies [4c5c05e]
+  - @woven-canvas/core@2.1.1
+
 ## 2.1.0
 
 ### Minor Changes
